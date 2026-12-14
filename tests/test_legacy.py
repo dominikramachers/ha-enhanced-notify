@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.core import HomeAssistant
@@ -15,6 +17,8 @@ from custom_components.enhanced_notify.const import DOMAIN, LEGACY_DOMAIN, STORA
 from .test_integration import _add_person, _sensor_state
 
 OLD_SENSOR = "sensor.doralab_benachrichtigungen_ungelesen"
+# Relativ zu „jetzt“: feste Daten würden von der Aufbewahrung (60 Tage) weggeräumt
+_NOW = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
 OLD_ITEMS = {
     "items": [
         {
@@ -23,8 +27,8 @@ OLD_ITEMS = {
             "category": "haus",
             "title": "Klingel",
             "message": "Es hat geklingelt",
-            "created": "2026-10-01T10:00:00+00:00",
-            "updated": "2026-10-01T10:00:00+00:00",
+            "created": _NOW,
+            "updated": _NOW,
             "read": False,
             "tag": None,
             "data": {},
