@@ -35,6 +35,11 @@ OLD_ITEMS = {
 }
 
 
+def _stored(key: str, data: dict) -> dict:
+    """Speicher-Eintrag so, wie ihn HA schreibt (neuere Versionen erwarten minor_version)."""
+    return {"version": 1, "minor_version": 1, "key": key, "data": data}
+
+
 def _old_entry(hass: HomeAssistant, options: dict | None = None) -> MockConfigEntry:
     """Alten Eintrag samt Sensor und Gerät anlegen, wie ihn 0.3.x hinterlässt."""
     old = MockConfigEntry(domain=LEGACY_DOMAIN, data={}, options=options or {}, title="DORALAB")
@@ -62,7 +67,7 @@ async def _setup_new(hass: HomeAssistant, options: dict | None = None):
 
 
 async def test_migration_takes_over_data_options_and_sensor(hass: HomeAssistant, hass_storage):
-    hass_storage[LEGACY_DOMAIN] = {"version": 1, "key": LEGACY_DOMAIN, "data": OLD_ITEMS}
+    hass_storage[LEGACY_DOMAIN] = _stored(LEGACY_DOMAIN, OLD_ITEMS)
     old = _old_entry(hass, {"push_default_icon": "/local/logo.png"})
     registry = er.async_get(hass)
     assert registry.async_get(OLD_SENSOR).platform == LEGACY_DOMAIN
@@ -95,15 +100,15 @@ async def test_migration_works_without_old_entry_but_with_old_storage(
     hass: HomeAssistant, hass_storage
 ):
     """Alter Eintrag wurde schon gelöscht, die Speicherdatei ist noch da."""
-    hass_storage[LEGACY_DOMAIN] = {"version": 1, "key": LEGACY_DOMAIN, "data": OLD_ITEMS}
+    hass_storage[LEGACY_DOMAIN] = _stored(LEGACY_DOMAIN, OLD_ITEMS)
     _, manager = await _setup_new(hass)
     assert [i["id"] for i in manager.items] == ["abc123"]
 
 
 async def test_migration_does_not_overwrite_existing_new_data(hass: HomeAssistant, hass_storage):
-    hass_storage[LEGACY_DOMAIN] = {"version": 1, "key": LEGACY_DOMAIN, "data": OLD_ITEMS}
+    hass_storage[LEGACY_DOMAIN] = _stored(LEGACY_DOMAIN, OLD_ITEMS)
     new_data = {**OLD_ITEMS, "items": [{**OLD_ITEMS["items"][0], "id": "neu", "message": "Neu"}]}
-    hass_storage[DOMAIN] = {"version": 1, "key": DOMAIN, "data": new_data}
+    hass_storage[DOMAIN] = _stored(DOMAIN, new_data)
     _old_entry(hass)
     _, manager = await _setup_new(hass)
     assert [i["id"] for i in manager.items] == ["neu"]
@@ -123,7 +128,7 @@ async def test_fresh_install_is_untouched(hass: HomeAssistant, caplog):
 
 
 async def test_migration_runs_only_once(hass: HomeAssistant, hass_storage):
-    hass_storage[LEGACY_DOMAIN] = {"version": 1, "key": LEGACY_DOMAIN, "data": OLD_ITEMS}
+    hass_storage[LEGACY_DOMAIN] = _stored(LEGACY_DOMAIN, OLD_ITEMS)
     _old_entry(hass)
     entry, manager = await _setup_new(hass)
     await manager.async_mark_read(mark_all=True)
