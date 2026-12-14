@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.storage import Store
 
-from custom_components.enhanced_notify.const import DOMAIN, LEGACY_DOMAIN
+from custom_components.enhanced_notify.const import DOMAIN, LEGACY_DOMAIN, STORAGE_VERSION
 
 from .test_integration import _add_person, _sensor_state
 
 OLD_SENSOR = "sensor.doralab_benachrichtigungen_ungelesen"
+# Relativ zu „jetzt“: feste Daten würden von der Aufbewahrung (60 Tage) weggeräumt
+_NOW = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
 OLD_ITEMS = {
     "items": [
         {
@@ -22,8 +27,8 @@ OLD_ITEMS = {
             "category": "haus",
             "title": "Klingel",
             "message": "Es hat geklingelt",
-            "created": "2026-10-01T10:00:00+00:00",
-            "updated": "2026-10-01T10:00:00+00:00",
+            "created": _NOW,
+            "updated": _NOW,
             "read": False,
             "tag": None,
             "data": {},
@@ -33,6 +38,11 @@ OLD_ITEMS = {
     "seen": [],
     "announced": {},
 }
+
+
+async def _seed(hass: HomeAssistant, key: str, data: dict) -> None:
+    """Speicherdatei so anlegen, wie HA selbst sie schreibt (unabhängig von der Fixture-Version)."""
+    await Store(hass, STORAGE_VERSION, key).async_save(data)
 
 
 def _old_entry(hass: HomeAssistant, options: dict | None = None) -> MockConfigEntry:
@@ -62,7 +72,7 @@ async def _setup_new(hass: HomeAssistant, options: dict | None = None):
 
 
 async def test_migration_takes_over_data_options_and_sensor(hass: HomeAssistant, hass_storage):
-    hass_storage[LEGACY_DOMAIN] = {"version": 1, "key": LEGACY_DOMAIN, "data": OLD_ITEMS}
+    await _seed(hass, LEGACY_DOMAIN, OLD_ITEMS)
     old = _old_entry(hass, {"push_default_icon": "/local/logo.png"})
     registry = er.async_get(hass)
     assert registry.async_get(OLD_SENSOR).platform == LEGACY_DOMAIN
@@ -85,7 +95,7 @@ async def test_migration_takes_over_data_options_and_sensor(hass: HomeAssistant,
     assert hass.states.get(OLD_SENSOR).state == "1"
     assert _sensor_state(hass).entity_id == OLD_SENSOR
     # Die alte Speicherdatei bleibt als Sicherung unverändert
-    assert hass_storage[LEGACY_DOMAIN]["data"]["items"][0]["id"] == "abc123"
+    assert await Store(hass, STORAGE_VERSION, LEGACY_DOMAIN).async_load() == OLD_ITEMS
     # Das alte Gerät ist ersetzt, es bleibt genau eines
     devices = dr.async_get(hass).devices.values()
     assert [d.name for d in devices] == ["Enhanced Notify"]
@@ -95,15 +105,15 @@ async def test_migration_works_without_old_entry_but_with_old_storage(
     hass: HomeAssistant, hass_storage
 ):
     """Alter Eintrag wurde schon gelöscht, die Speicherdatei ist noch da."""
-    hass_storage[LEGACY_DOMAIN] = {"version": 1, "key": LEGACY_DOMAIN, "data": OLD_ITEMS}
+    await _seed(hass, LEGACY_DOMAIN, OLD_ITEMS)
     _, manager = await _setup_new(hass)
     assert [i["id"] for i in manager.items] == ["abc123"]
 
 
 async def test_migration_does_not_overwrite_existing_new_data(hass: HomeAssistant, hass_storage):
-    hass_storage[LEGACY_DOMAIN] = {"version": 1, "key": LEGACY_DOMAIN, "data": OLD_ITEMS}
+    await _seed(hass, LEGACY_DOMAIN, OLD_ITEMS)
     new_data = {**OLD_ITEMS, "items": [{**OLD_ITEMS["items"][0], "id": "neu", "message": "Neu"}]}
-    hass_storage[DOMAIN] = {"version": 1, "key": DOMAIN, "data": new_data}
+    await _seed(hass, DOMAIN, new_data)
     _old_entry(hass)
     _, manager = await _setup_new(hass)
     assert [i["id"] for i in manager.items] == ["neu"]
@@ -123,15 +133,17 @@ async def test_fresh_install_is_untouched(hass: HomeAssistant, caplog):
 
 
 async def test_migration_runs_only_once(hass: HomeAssistant, hass_storage):
-    hass_storage[LEGACY_DOMAIN] = {"version": 1, "key": LEGACY_DOMAIN, "data": OLD_ITEMS}
+    await _seed(hass, LEGACY_DOMAIN, OLD_ITEMS)
     _old_entry(hass)
     entry, manager = await _setup_new(hass)
+    assert manager.unread == 1
     await manager.async_mark_read(mark_all=True)
     await manager.async_flush()
 
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     # Nach dem Neuladen gilt der neue Speicher, die gelesene Meldung kommt nicht zurück
+    assert len(hass.data[DOMAIN].items) == 1
     assert hass.data[DOMAIN].unread == 0
     assert hass.states.get(OLD_SENSOR).state == "0"
 
