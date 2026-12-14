@@ -47,6 +47,7 @@ send:
             - saugroboter
             - kalender
             - vorrat
+            - sicherheit
             - system
     type_name:
       example: Mein neuer Typ
